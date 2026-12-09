@@ -264,13 +264,54 @@ app.use(session({
 app.use(express.json({ limit: "32kb" }))
 
 // Initialisation OIDC
-const oidcConfig = await oidc.discovery(
-    new URL(OIDC_ISSUER),
-    OIDC_CLIENT_ID,
-    OIDC_CLIENT_SECRET
-)
+// La découverte ne bloque plus le démarrage : si Authentik n'est pas encore
+// prêt (redémarrage du serveur, coupure), Honey démarre quand même et
+// réessaie en arrière-plan. La connexion renvoie 503 en attendant.
+let oidcConfig = null
+let oidcDiscovery = null
 
-console.log("Authentik OIDC discovery successful")
+function getOidcConfig() {
+    if (oidcConfig) return Promise.resolve(oidcConfig)
+
+    if (!oidcDiscovery) {
+        oidcDiscovery = oidc.discovery(
+            new URL(OIDC_ISSUER),
+            OIDC_CLIENT_ID,
+            OIDC_CLIENT_SECRET
+        )
+            .then(config => {
+                oidcConfig = config
+                console.log("Authentik OIDC discovery successful")
+                return config
+            })
+            .finally(() => {
+                oidcDiscovery = null
+            })
+    }
+
+    return oidcDiscovery
+}
+
+;(async () => {
+    for (let attempt = 1; !oidcConfig; attempt++) {
+        try {
+            await getOidcConfig()
+        } catch (error) {
+            const delay = Math.min(60_000, 2_000 * 2 ** (attempt - 1))
+            console.warn(`Authentik OIDC discovery failed (attempt ${attempt}): ${error.message}. Retrying in ${delay / 1000}s`)
+            await new Promise(resolve => setTimeout(resolve, delay))
+        }
+    }
+})()
+
+async function requireOidc(res) {
+    try {
+        return await getOidcConfig()
+    } catch {
+        res.status(503).send("Authentication service is starting. Please retry in a moment.")
+        return null
+    }
+}
 
 function saveSession(req) {
     return new Promise((resolve, reject) => {
@@ -394,6 +435,9 @@ app.get("/api/health", (req, res) => {
 // Connexion Authentik
 app.get("/auth/login", async (req, res, next) => {
     try {
+        const oidcConfig = await requireOidc(res)
+        if (!oidcConfig) return
+
         const state = oidc.randomState()
         const nonce = oidc.randomNonce()
         const codeVerifier = oidc.randomPKCECodeVerifier()
@@ -426,6 +470,9 @@ app.get("/auth/callback", async (req, res, next) => {
         if (!pending?.state || !pending?.nonce || !pending?.codeVerifier) {
             return res.status(400).send("OIDC session missing. Please restart login.")
         }
+
+        const oidcConfig = await requireOidc(res)
+        if (!oidcConfig) return
 
         const currentUrl = new URL(req.originalUrl, redirectUri)
 
