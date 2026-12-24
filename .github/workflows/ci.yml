@@ -31,6 +31,9 @@ jobs:
       - name: Check server syntax
         run: npm run check
 
+      - name: Run server tests
+        run: npm test
+
       - name: Build front-end
         run: npm run build
 

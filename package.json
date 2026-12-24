@@ -1,7 +1,7 @@
 {
   "name": "raidtech-hub",
   "private": true,
-  "version": "1.1.1",
+  "version": "1.1.2",
   "description": "Raidtech Hub: self-hosted services dashboard based on Honey by dani3l0",
   "type": "module",
   "engines": {
@@ -13,6 +13,7 @@
     "preview": "vite preview --host",
     "start": "node server.js",
     "check": "node scripts/check-syntax.js",
+    "test": "node --test test/",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },

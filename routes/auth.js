@@ -14,7 +14,10 @@ import {
     checkAdmin,
     retryAfterSeconds,
     recordFailure,
-    clearFailures
+    reserveAttempt,
+    clearFailures,
+    startCheck,
+    endCheck
 } from "../lib/local-auth.js"
 
 export const SESSION_COOKIE = "raidtech.hub.sid"
@@ -137,15 +140,24 @@ function oidcRoutes(router) {
 }
 
 function localRoutes(router) {
+    function tooManyAttempts(res, retryAfter) {
+        res.set("Retry-After", String(retryAfter))
+        res.status(429).json({ error: "Trop de tentatives. Réessayez plus tard.", retryAfter })
+    }
+
     // Refuse the request while the IP address has too many failures.
     function throttled(req, res) {
         const retryAfter = retryAfterSeconds(req.ip)
         if (retryAfter > 0) {
-            res.set("Retry-After", String(retryAfter))
-            res.status(429).json({ error: "Trop de tentatives. Réessayez plus tard.", retryAfter })
+            tooManyAttempts(res, retryAfter)
             return true
         }
         return false
+    }
+
+    function busy(res) {
+        res.set("Retry-After", "1")
+        res.status(503).json({ error: "Serveur occupé, réessayez dans un instant." })
     }
 
     // Create the first administrator account with the setup code
@@ -169,12 +181,11 @@ function localRoutes(router) {
                 return res.status(400).json({ error: invalid })
             }
 
-            // Re-check after the asynchronous work: two requests may race.
-            if (adminExists()) {
+            // createAdmin checks again after hashing: two requests may race.
+            if (!(await createAdmin(username, password))) {
                 return res.status(409).json({ error: "Un compte administrateur existe déjà." })
             }
 
-            await createAdmin(username, password)
             clearSetupCode()
             clearFailures(req.ip)
             console.log("Local administrator account created")
@@ -188,13 +199,23 @@ function localRoutes(router) {
 
     router.post("/api/auth/login", requireSameOrigin, async (req, res, next) => {
         try {
-            if (throttled(req, res)) return
+            // A refusal for load does not use up an attempt.
+            if (!startCheck()) return busy(res)
 
-            const { username, password } = req.body || {}
-            const storedUsername = await checkAdmin(username, password)
+            let storedUsername
+            try {
+                // Counted before the check, cleared on success: parallel
+                // requests cannot get past the limit.
+                const retryAfter = reserveAttempt(req.ip)
+                if (retryAfter > 0) return tooManyAttempts(res, retryAfter)
+
+                const { username, password } = req.body || {}
+                storedUsername = await checkAdmin(username, password)
+            } finally {
+                endCheck()
+            }
 
             if (!storedUsername) {
-                recordFailure(req.ip)
                 return res.status(401).json({ error: "Nom d'utilisateur ou mot de passe incorrect." })
             }
 
@@ -243,8 +264,9 @@ export function authRouter({ cookieOptions }) {
         })
     })
 
-    // Local logout
-    router.get("/auth/logout", (req, res, next) => {
+    // Logout changes state: POST from the Hub's own origin only, so that a
+    // link or image on another site cannot sign the user out.
+    router.post("/auth/logout", requireSameOrigin, (req, res, next) => {
         req.session.destroy(error => {
             if (error) return next(error)
 
@@ -252,9 +274,12 @@ export function authRouter({ cookieOptions }) {
                 ...cookieOptions,
                 secure: cookieOptions.secure === "auto" ? req.secure : cookieOptions.secure
             })
-            res.redirect("/")
+            res.json({ success: true })
         })
     })
+
+    // Old bookmarks of the logout URL: go back to the Hub.
+    router.get("/auth/logout", (req, res) => res.redirect("/"))
 
     return router
 }

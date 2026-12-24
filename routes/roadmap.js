@@ -55,6 +55,50 @@ function publicEvent(event) {
     }
 }
 
+// Only the fields the front-end uses are relayed from ShipShipShip.
+function publicVoteResult(data) {
+    return {
+        voted: data?.voted === true,
+        votes: Number.isFinite(Number(data?.votes)) ? Number(data.votes) : null
+    }
+}
+
+function publicReactionResult(data) {
+    const summary = data?.summary
+    if (!summary || !Array.isArray(summary.reactions)) return {}
+
+    return {
+        summary: {
+            total_count: Number(summary.total_count) || 0,
+            reactions: summary.reactions
+                .filter(reaction => ALLOWED_REACTIONS.has(reaction?.reaction_type))
+                .map(reaction => ({
+                    reaction_type: reaction.reaction_type,
+                    count: Number(reaction.count) || 0
+                })),
+            user_reactions: Array.isArray(summary.user_reactions)
+                ? summary.user_reactions.filter(type => ALLOWED_REACTIONS.has(type))
+                : []
+        }
+    }
+}
+
+// Upstream errors: a known status with our own message, never the
+// upstream body. Anything else is reported as unavailable.
+const UPSTREAM_ERRORS = {
+    400: "Action refusée par la Roadmap.",
+    404: "Événement introuvable.",
+    409: "Action déjà enregistrée.",
+    429: "Trop d'actions. Réessayez dans une minute."
+}
+
+function sendUpstreamError(res, status, unavailableMessage) {
+    if (UPSTREAM_ERRORS[status]) {
+        return res.status(status).json({ error: UPSTREAM_ERRORS[status] })
+    }
+    return res.status(502).json({ error: unavailableMessage })
+}
+
 export function roadmapRouter() {
     const router = Router()
     const roadmapOrigin = settings.roadmap.baseUrl.origin
@@ -205,7 +249,38 @@ export function roadmapRouter() {
         return res.status(400).json({ error: "Identifiant d'événement invalide" })
     }
 
-    router.get("/api/roadmap/:id/state", async (req, res) => {
+    // Each state read makes two ShipShipShip requests: limit them per IP.
+    // The front-end reads the state once per opened event.
+    const STATE_MAX_READS = 30
+    const stateReads = new Map()
+
+    function stateReadLimit(req, res, next) {
+        const now = Date.now()
+        let entry = stateReads.get(req.ip)
+
+        if (!entry || now - entry.windowStart >= ROADMAP_RATE_WINDOW) {
+            entry = { windowStart: now, count: 0 }
+            stateReads.set(req.ip, entry)
+        }
+
+        if (entry.count >= STATE_MAX_READS) {
+            const retryAfter = Math.ceil((ROADMAP_RATE_WINDOW - (now - entry.windowStart)) / 1000)
+            res.set("Retry-After", String(retryAfter))
+            return res.status(429).json({ error: "Trop de requêtes. Réessayez dans une minute.", retryAfter })
+        }
+
+        entry.count++
+
+        if (stateReads.size > 5000) {
+            for (const [ip, value] of stateReads) {
+                if (now - value.windowStart >= ROADMAP_RATE_WINDOW) stateReads.delete(ip)
+            }
+        }
+
+        next()
+    }
+
+    router.get("/api/roadmap/:id/state", stateReadLimit, async (req, res) => {
         if (!validRoadmapEventId(req.params.id)) return invalidId(res)
 
         try {
@@ -244,8 +319,11 @@ export function roadmapRouter() {
             try {
                 const id = encodeURIComponent(req.params.id)
                 const result = await fetchRoadmapAPI(req, `/events/${id}/vote`, { method: "POST" })
-                if (result.status >= 200 && result.status < 300) cacheExpiresAt = 0
-                return res.status(result.status).json(result.data)
+                if (result.status < 200 || result.status >= 300) {
+                    return sendUpstreamError(res, result.status, "Vote temporairement indisponible")
+                }
+                cacheExpiresAt = 0
+                return res.json(publicVoteResult(result.data))
             } catch (error) {
                 console.error("Roadmap vote unavailable:", error.message)
                 return res.status(502).json({ error: "Vote temporairement indisponible" })
@@ -270,8 +348,11 @@ export function roadmapRouter() {
                     method: "POST",
                     body: { reaction_type: reactionType }
                 })
-                if (result.status >= 200 && result.status < 300) cacheExpiresAt = 0
-                return res.status(result.status).json(result.data)
+                if (result.status < 200 || result.status >= 300) {
+                    return sendUpstreamError(res, result.status, "Réaction temporairement indisponible")
+                }
+                cacheExpiresAt = 0
+                return res.json(publicReactionResult(result.data))
             } catch (error) {
                 console.error("Roadmap reaction unavailable:", error.message)
                 return res.status(502).json({ error: "Réaction temporairement indisponible" })
