@@ -508,8 +508,17 @@ export default class Admin {
         const logout = document.createElement("button")
         logout.type = "button"
         logout.textContent = "Se déconnecter"
-        logout.addEventListener("click", () => {
-            window.location.href = "/auth/logout"
+        logout.addEventListener("click", async () => {
+            logout.disabled = true
+            try {
+                const response = await fetch("/auth/logout", { method: "POST", credentials: "same-origin" })
+                if (!response.ok) throw new Error(`HTTP ${response.status}`)
+                window.location.reload()
+            } catch (error) {
+                console.error("Logout failed:", error)
+                logout.disabled = false
+                logout.textContent = "Échec, réessayer"
+            }
         })
 
         menu.appendChild(logout)

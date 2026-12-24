@@ -27,20 +27,28 @@ test("parallel failed logins cannot exceed the 5-attempt limit", async () => {
             )
         )
         const statuses = responses.map(response => response.status)
-        const checked = statuses.filter(status => status === 401).length
-
-        assert.ok(checked <= 5, `${checked} passwords were checked: ${statuses.join(",")}`)
         assert.ok(
             statuses.every(status => [401, 429, 503].includes(status)),
             statuses.join(",")
         )
+
+        // Then 10 more, one by one: in total, at most 5 passwords are checked.
+        for (let i = 0; i < 10; i++) {
+            const response = await hub.request("/api/auth/login", {
+                method: "POST",
+                body: JSON.stringify({ username: "admin", password: "wrong password!" })
+            })
+            statuses.push(response.status)
+        }
+        const checked = statuses.filter(status => status === 401).length
+        assert.ok(checked <= 5, `${checked} passwords were checked: ${statuses.join(",")}`)
 
         // The limit holds afterwards, even with the right password.
         const blocked = await hub.request("/api/auth/login", {
             method: "POST",
             body: JSON.stringify({ username: "admin", password: PASSWORD })
         })
-        if (checked === 5) assert.equal(blocked.status, 429)
+        assert.equal(blocked.status, 429)
     } finally {
         await hub.stop()
     }

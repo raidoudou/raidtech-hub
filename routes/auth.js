@@ -264,14 +264,9 @@ export function authRouter({ cookieOptions }) {
         })
     })
 
-    // Local logout. A link or image on another site must not sign the
-    // user out: browsers say where the request comes from in Sec-Fetch-Site.
-    router.get("/auth/logout", (req, res, next) => {
-        const site = req.get("Sec-Fetch-Site")
-        if (site && site !== "same-origin" && site !== "none") {
-            return res.redirect("/")
-        }
-
+    // Logout changes state: POST from the Hub's own origin only, so that a
+    // link or image on another site cannot sign the user out.
+    router.post("/auth/logout", requireSameOrigin, (req, res, next) => {
         req.session.destroy(error => {
             if (error) return next(error)
 
@@ -279,9 +274,12 @@ export function authRouter({ cookieOptions }) {
                 ...cookieOptions,
                 secure: cookieOptions.secure === "auto" ? req.secure : cookieOptions.secure
             })
-            res.redirect("/")
+            res.json({ success: true })
         })
     })
+
+    // Old bookmarks of the logout URL: go back to the Hub.
+    router.get("/auth/logout", (req, res) => res.redirect("/"))
 
     return router
 }

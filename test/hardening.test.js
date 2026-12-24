@@ -19,23 +19,29 @@ async function isSignedIn(hub, cookie) {
     return me.authenticated === true
 }
 
-test("a cross-site request to /auth/logout does not end the session", async () => {
+test("only a same-origin POST to /auth/logout ends the session", async () => {
     const hub = await startHub()
     try {
         const cookie = await adminSession(hub)
 
-        const crossSite = await fetch(`${hub.url}/auth/logout`, {
-            headers: { Cookie: cookie, "Sec-Fetch-Site": "cross-site" },
+        // A link or image on another site: GET only goes back home.
+        const link = await fetch(`${hub.url}/auth/logout`, {
+            headers: { Cookie: cookie },
             redirect: "manual"
         })
-        assert.equal(crossSite.status, 302)
+        assert.equal(link.status, 302)
         assert.equal(await isSignedIn(hub, cookie), true)
 
-        const sameOrigin = await fetch(`${hub.url}/auth/logout`, {
-            headers: { Cookie: cookie, "Sec-Fetch-Site": "same-origin" },
-            redirect: "manual"
+        // A form on another site.
+        const crossSite = await fetch(`${hub.url}/auth/logout`, {
+            method: "POST",
+            headers: { Cookie: cookie, Origin: "https://evil.example" }
         })
-        assert.equal(sameOrigin.status, 302)
+        assert.equal(crossSite.status, 403)
+        assert.equal(await isSignedIn(hub, cookie), true)
+
+        const sameOrigin = await hub.request("/auth/logout", { method: "POST", headers: { Cookie: cookie } })
+        assert.equal(sameOrigin.status, 200)
         assert.equal(await isSignedIn(hub, cookie), false)
     } finally {
         await hub.stop()
