@@ -45,6 +45,10 @@ Built around simplicity, customization and control, Raidtech Hub brings together
 | 🎨 Custom UI | Personalized interface, styles and visual components |
 | 🧩 Integrations | Connected services within the Raidtech ecosystem |
 
+Signed in as an administrator, the **Services** page has an edit mode: change, delete, add a service, or drag a card to reorder. The buttons and forms are in French.
+
+<img alt="The Services page in edit mode: eight example services, each with an edit and a delete button, and a button to add one" src="docs/images/services.jpg" />
+
 ## 🔗 Integrations
 
 Every integration is optional: with only `SESSION_SECRET` set, the Hub runs with a local administrator account, no Roadmap and no Uptime Kuma. Each one is enabled by setting its variables (see the [Configuration Reference](#-configuration-reference)).
@@ -85,6 +89,8 @@ Implemented capabilities:
 - Display a notification indicator when new entries are released.
 - Enlarge roadmap images in an integrated image viewer.
 - Retrieve roadmap data through a Hub API proxy with short-lived caching.
+
+<img alt="The Roadmap page with example entries: a counter per status, the Released, Upcoming and Feedback filters, and released entries with their date, tag and votes" src="docs/images/roadmap.jpg" />
 
 Roadmap voting and reactions are available without requiring a Hub account. The Hub proxy applies origin validation, rate limits and cooldowns to write actions.
 
