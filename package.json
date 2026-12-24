@@ -13,6 +13,7 @@
     "preview": "vite preview --host",
     "start": "node server.js",
     "check": "node scripts/check-syntax.js",
+    "test": "node --test test/",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },

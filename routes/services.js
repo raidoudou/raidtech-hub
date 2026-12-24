@@ -96,8 +96,11 @@ function sendError(res, error, fallback, extra = {}) {
         return res.status(error.status).json({ error: error.message })
     }
 
+    // Uptime Kuma errors carry messages written for the administrator.
+    // System errors (file paths, errno codes) stay in the server logs.
     console.error(`${fallback}:`, error)
-    res.status(500).json({ error: error.message || fallback, ...extra })
+    const systemError = error?.syscall !== undefined || error?.errno !== undefined
+    res.status(500).json({ error: (!systemError && error?.message) || fallback, ...extra })
 }
 
 export function servicesRouter() {
